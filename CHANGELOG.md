@@ -1,5 +1,5 @@
-## 3.2.5 (not yet released)
- * 
+## 3.2.5 (release date: 2026-12-08)
+ * Upgraded to Phusion Passenger 6.3.0 (was 6.2.2)
 
 ## 3.2.4 (release date: 2026-11-23)
  * Upgraded to Ruby 4.0.10 (from 4.0.9)
