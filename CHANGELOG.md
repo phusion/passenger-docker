@@ -1,5 +1,5 @@
-## 3.2.6 (not yet released)
- * 
+## 3.2.6 (release date: 2026-12-24)
+ * Upgraded to Phusion Passenger 6.3.1 (was 6.3.0)
 
 ## 3.2.5 (release date: 2026-12-08)
  * Upgraded to Phusion Passenger 6.3.0 (was 6.2.2)
