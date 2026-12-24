@@ -1,0 +1,83 @@
+name: Publish to Docker Hub
+
+# Copies the images that main.yml built and pushed to ghcr.io over to Docker Hub.
+# Triggered by the tag that `make release` pushes.
+on:
+  push:
+    tags: [ 'rel-*' ]
+
+permissions: {}
+
+concurrency:
+  group: publish-docker-hub
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  verify:
+    name: verify release
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      images: ${{ steps.images.outputs.images }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+      - name: Check that the tag matches the Makefile version
+        run: |
+          version="$(make -s version)"
+          if [ "$GITHUB_REF_NAME" != "rel-$version" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match Makefile version $version"
+            exit 1
+          fi
+      - name: Check that this commit was built successfully on master
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          count="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow main.yml --commit "$GITHUB_SHA" \
+            --branch master --event push --status success --json databaseId --jq length)"
+          if [ "$count" -eq 0 ]; then
+            echo "::error::No successful master build for $GITHUB_SHA. Wait for it to pass, then re-run this workflow."
+            exit 1
+          fi
+      - name: List images
+        id: images
+        run: echo "images=$(make -s images | jq -cR 'split(" ")')" >> "$GITHUB_OUTPUT"
+
+  publish:
+    needs: verify
+    name: publish ${{ matrix.img }}
+    runs-on: ubuntu-24.04
+    environment: docker-hub
+    permissions:
+      contents: read
+      packages: read
+    strategy:
+      fail-fast: false
+      matrix:
+        img: ${{ fromJSON(needs.verify.outputs.images) }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@4d04d5d9486b7bd6fa91e7baf45bbb4f8b9deedd
+      - name: Log in to the GitHub container registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # To switch to OIDC: set username to the Docker organization, replace password with a
+      # DOCKERHUB_OIDC_CONNECTIONID env var, and add `id-token: write` to this job's permissions.
+      - name: Log in to Docker Hub
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: Copy images to Docker Hub
+        run: "make publish_${{ matrix.img }}"

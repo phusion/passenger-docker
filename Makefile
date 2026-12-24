@@ -9,6 +9,10 @@ endif
 NAME ?= $(REGISTRY)/phusion/passenger
 VERSION ?= 3.2.7
 
+# where publish_% copies images from and to
+PUBLISH_FROM ?= ghcr.io/phusion/passenger
+PUBLISH_TO ?= docker.io/phusion/passenger
+
 # NAME and/or VERSION can be overriden during build if you are building locally to push to your own repository
 # example:
 #   login to your ECR repo, then
@@ -38,7 +42,7 @@ endif
 # test if we're running in an interactive shell (vs gh actions)
 INTERACTIVE:=$(shell [ -t 0 ] && echo 1)
 
-.PHONY: all build_base build_all tag_latest push release labels clean clean_images
+.PHONY: all build_base build_all tag_latest push publish release version images labels clean clean_images
 
 FORCE:
 
@@ -167,8 +171,35 @@ ifeq ($(_build_arm64),1)
 	if [ base != $* ]; then docker push $(NAME)-$*:$(VERSION)-arm64; fi
 endif
 
-release: $(foreach image, $(ALL_IMAGES), release_${image})
-	test -z "$$(git status --porcelain)" || git commit -am "$(VERSION)" && git tag "rel-$(VERSION)" && git push origin "rel-$(VERSION)"
+# Pushing the tag triggers .github/workflows/publish.yml, which copies the images to Docker Hub.
+# Run this on the master commit that CI built, before bumping VERSION.
+release:
+	@test -z "$$(git status --porcelain)" || { echo "Working tree is not clean, commit and let CI build it first" >&2; exit 1; }
+	git tag "rel-$(VERSION)"
+	git push origin "rel-$(VERSION)"
+
+version:
+	@echo $(VERSION)
+
+images:
+	@echo $(ALL_IMAGES)
+
+publish: $(foreach image, $(ALL_IMAGES), publish_${image})
+
+# Copies the images from PUBLISH_FROM to PUBLISH_TO without changing their digests.
+# The $(VERSION) tag is created last, so it marks a complete publish: if it exists we refuse to
+# overwrite it, and if a publish fails halfway it can simply be run again.
+publish_%: FORCE
+	@out="$$(docker buildx imagetools inspect $(PUBLISH_TO)-$*:$(VERSION) 2>&1)"; status=$$?; \
+	if [ $$status -eq 0 ]; then \
+	    echo "$(PUBLISH_TO)-$*:$(VERSION) already exists, refusing to overwrite it" >&2; exit 1; \
+	elif [[ "$$out" != *"not found"* ]]; then \
+	    echo "Could not check for $(PUBLISH_TO)-$*:$(VERSION): $$out" >&2; exit 1; \
+	fi
+	docker buildx imagetools create --prefer-index=false --tag $(PUBLISH_TO)-$*:$(VERSION)-amd64 --tag $(PUBLISH_TO)-$*:latest-amd64 $(PUBLISH_FROM)-$*:$(VERSION)-amd64
+	docker buildx imagetools create --prefer-index=false --tag $(PUBLISH_TO)-$*:$(VERSION)-arm64 --tag $(PUBLISH_TO)-$*:latest-arm64 $(PUBLISH_FROM)-$*:$(VERSION)-arm64
+	docker buildx imagetools create --tag $(PUBLISH_TO)-$*:latest     $(PUBLISH_TO)-$*:$(VERSION)-amd64 $(PUBLISH_TO)-$*:$(VERSION)-arm64
+	docker buildx imagetools create --tag $(PUBLISH_TO)-$*:$(VERSION) $(PUBLISH_TO)-$*:$(VERSION)-amd64 $(PUBLISH_TO)-$*:$(VERSION)-arm64
 
 release_%:
 	docker buildx imagetools create --tag $(NAME)-$*:$(VERSION) $(NAME)-$*:$(VERSION)-amd64 $(NAME)-$*:$(VERSION)-arm64
