@@ -42,7 +42,7 @@ jobs:
           BUILD_AMD64: ${{ fromJSON('[0, 1]')[matrix.arch.name == 'amd64'] }}
           BUILD_ARM64: ${{ fromJSON('[0, 1]')[matrix.arch.name == 'arm64'] }}
       - name: Log in to the Container registry
-        if: ${{ github.event.pull_request.merged || github.actor == 'CamJN' }}
+        if: ${{ github.event_name == 'push' }}
         uses: docker/login-action@4907a6ddec9925e35a0a9e82d7399ccc52663121
         id: login
         with:
@@ -100,7 +100,7 @@ jobs:
           BUILD_AMD64: ${{ fromJSON('[0, 1]')[matrix.arch.name == 'amd64'] }}
           BUILD_ARM64: ${{ fromJSON('[0, 1]')[matrix.arch.name == 'arm64'] }}
       - name: Log in to the Container registry
-        if: ${{ github.event.pull_request.merged || github.actor == 'CamJN' }}
+        if: ${{ github.event_name == 'push' }}
         uses: docker/login-action@4907a6ddec9925e35a0a9e82d7399ccc52663121
         id: login
         with:
