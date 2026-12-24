@@ -13,6 +13,12 @@ VERSION ?= 3.2.7
 PUBLISH_FROM ?= ghcr.io/phusion/passenger
 PUBLISH_TO ?= docker.io/phusion/passenger
 
+# Pushing to the official repositories is meant to happen in CI, so push_%, publish_% and release_%
+# refuse to do that from anywhere else. So does pull_%, which downloads the images only to push them again.
+# Set ALLOW_MANUAL=1 to bypass. Your own repositories are not affected.
+ALLOW_MANUAL ?= 0
+OFFICIAL_REPOS := phusion/passenger docker.io/phusion/passenger ghcr.io/phusion/passenger
+
 # NAME and/or VERSION can be overriden during build if you are building locally to push to your own repository
 # example:
 #   login to your ECR repo, then
@@ -42,9 +48,40 @@ endif
 # test if we're running in an interactive shell (vs gh actions)
 INTERACTIVE:=$(shell [ -t 0 ] && echo 1)
 
-.PHONY: all build_base build_all tag_latest push publish release version images labels clean clean_images
+.PHONY: all build_base build_all tag_latest push publish release version images labels clean clean_images require_ci_pull require_ci_push require_ci_publish
 
 FORCE:
+
+define MANUAL_WARNING
+WARNING: $(1)
+
+Images are now published by GitHub Actions. To publish version $(VERSION):
+  1. Merge to master, and wait for the main.yml workflow to build and push the images to ghcr.io.
+  2. On that master commit, with a clean working tree, run: make release
+     This pushes the tag rel-$(VERSION), which triggers publish.yml to copy the images to Docker Hub.
+
+To bypass this check and run it manually anyway, log in to the registries and add ALLOW_MANUAL=1:
+  make $(or $(MAKECMDGOALS),$@) ALLOW_MANUAL=1
+endef
+export MANUAL_WARNING_PUSH = $(call MANUAL_WARNING,refusing to push to $(NAME) from outside CI.)
+export MANUAL_WARNING_PUBLISH = $(call MANUAL_WARNING,refusing to push to $(PUBLISH_TO) from outside CI.)
+export MANUAL_WARNING_PULL = $(call MANUAL_WARNING,refusing to pull images from ghcr.io: publishing no longer needs a local copy.)
+
+# $(1): destination repository, $(2): name of the environment variable holding the warning
+define require_ci
+	@if [ "$(GITHUB_ACTIONS)" != true ] && [ "$(ALLOW_MANUAL)" != 1 ] && [ -n "$(filter $(OFFICIAL_REPOS),$(1))" ]; then \
+	    echo "$$$(2)" >&2; exit 1; \
+	fi
+endef
+
+require_ci_pull:
+	$(call require_ci,$(NAME),MANUAL_WARNING_PULL)
+
+require_ci_push:
+	$(call require_ci,$(NAME),MANUAL_WARNING_PUSH)
+
+require_ci_publish:
+	$(call require_ci,$(PUBLISH_TO),MANUAL_WARNING_PUBLISH)
 
 # when adding a cRuby image, also update image/nginx-passenger.sh and image/ruby_support/finalize.sh
 SPECIAL_IMAGES := customizable full
@@ -126,7 +163,7 @@ endif
 
 pull: $(foreach image, $(ALL_IMAGES), pull_${image})
 
-pull_%: FORCE
+pull_%: require_ci_pull FORCE
 ifeq ($(_build_amd64),1)
 	docker pull --platform linux/amd64 ghcr.io/phusion/passenger-$*:$(VERSION)-amd64
 	docker tag  ghcr.io/phusion/passenger-$*:$(VERSION)-amd64 $(NAME)-$*:$(VERSION)-amd64
@@ -158,9 +195,9 @@ endif
 
 push: $(foreach image, $(ALL_IMAGES), push_${image})
 
-push_%: FORCE
+push_%: require_ci_push FORCE
 ifeq ($(REGISTRY),docker.io)
-push_%: check_%
+push_%: require_ci_push check_%
 endif
 ifeq ($(_build_amd64),1)
 	docker push --platform linux/amd64 $(NAME)-$*:latest-amd64
@@ -189,7 +226,7 @@ publish: $(foreach image, $(ALL_IMAGES), publish_${image})
 # Copies the images from PUBLISH_FROM to PUBLISH_TO without changing their digests.
 # The $(VERSION) tag is created last, so it marks a complete publish: if it exists we refuse to
 # overwrite it, and if a publish fails halfway it can simply be run again.
-publish_%: FORCE
+publish_%: require_ci_publish FORCE
 	@out="$$(docker buildx imagetools inspect $(PUBLISH_TO)-$*:$(VERSION) 2>&1)"; status=$$?; \
 	if [ $$status -eq 0 ]; then \
 	    echo "$(PUBLISH_TO)-$*:$(VERSION) already exists, refusing to overwrite it" >&2; exit 1; \
@@ -201,7 +238,7 @@ publish_%: FORCE
 	docker buildx imagetools create --tag $(PUBLISH_TO)-$*:latest     $(PUBLISH_TO)-$*:$(VERSION)-amd64 $(PUBLISH_TO)-$*:$(VERSION)-arm64
 	docker buildx imagetools create --tag $(PUBLISH_TO)-$*:$(VERSION) $(PUBLISH_TO)-$*:$(VERSION)-amd64 $(PUBLISH_TO)-$*:$(VERSION)-arm64
 
-release_%:
+release_%: require_ci_push
 	docker buildx imagetools create --tag $(NAME)-$*:$(VERSION) $(NAME)-$*:$(VERSION)-amd64 $(NAME)-$*:$(VERSION)-arm64
 	docker buildx imagetools create --tag $(NAME)-$*:latest     $(NAME)-$*:latest-amd64     $(NAME)-$*:latest-arm64
 
